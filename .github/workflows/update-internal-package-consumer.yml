@@ -116,15 +116,16 @@ jobs:
 
             - Package: `${{ env.PACKAGE_ID }}`
             - Version: `${{ env.PACKAGE_VERSION }}`
-          branch: "chore/update-${{ env.PACKAGE_ID }}-${{ env.PACKAGE_VERSION }}"
+          branch: "chore/update-${{ env.PACKAGE_ID }}"
           delete-branch: true
 
-      - name: Notify source repository of downstream failure
-        if: failure()
+      - name: Notify source repository of downstream status
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.ORG_AUTOMATION_TOKEN }}
           CURRENT_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
         shell: pwsh
         run: |
           if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
@@ -132,10 +133,12 @@ jobs:
             exit 0
           }
 
-          if ([string]::IsNullOrWhiteSpace($env:SOURCE_REPO)) {
-            Write-Host "SOURCE_REPO is empty. Cannot notify source repository."
+          if ([string]::IsNullOrWhiteSpace($env:SOURCE_REPO) -or [string]::IsNullOrWhiteSpace($env:SOURCE_PR_NUMBER)) {
+            Write-Host "SOURCE_REPO or SOURCE_PR_NUMBER is empty. Cannot notify source repository."
             exit 0
           }
+
+          $eventType = if ($env:JOB_STATUS -eq 'success') { 'internal-package-update-succeeded' } else { 'internal-package-update-failed' }
 
           $payload = @{
             sourcePrNumber = $env:SOURCE_PR_NUMBER
@@ -145,6 +148,7 @@ jobs:
             consumerRunUrl = $env:RUN_URL
             packageId = $env:PACKAGE_ID
             version = $env:PACKAGE_VERSION
+            status = $env:JOB_STATUS
           } | ConvertTo-Json -Compress
 
-          gh api -X POST "/repos/$($env:SOURCE_REPO)/dispatches" -f event_type='internal-package-update-failed' -f client_payload="$payload" | Out-Null
+          gh api -X POST "/repos/$($env:SOURCE_REPO)/dispatches" -f event_type="$eventType" -f client_payload="$payload" | Out-Null
